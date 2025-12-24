@@ -1,0 +1,64 @@
+import network, socket, time
+from MX1508 import MX1508
+
+ssid = 'WiFi'
+password = 'PASSWORD'
+UDP_PORT = 9999
+WATCHDOG_TIMEOUT = 10
+
+motor_L = MX1508(2, 4)
+motor_R = MX1508(19, 18)
+
+def pct_to_duty(percent):
+    percent = max(0, min(100, int(percent)))
+    return int(1023 * percent / 100)
+
+def stop():
+    motor_L.stop(); motor_R.stop()
+
+def forward_pct(percent):
+    duty = pct_to_duty(percent); motor_L.forward(duty); motor_R.forward(duty)
+
+def backward_pct(percent):
+    duty = pct_to_duty(percent); motor_L.reverse(duty); motor_R.reverse(duty)
+
+sta = network.WLAN(network.STA_IF); sta.active(True)
+if not sta.isconnected():
+    sta.connect(ssid, password)
+    start = time.time()
+    while not sta.isconnected() and (time.time()-start)<15:
+        time.sleep(0.2)
+
+print('Wi-Fi', 'connected' if sta.isconnected() else 'FAILED', sta.ifconfig() if sta.isconnected() else '')
+
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.bind(('0.0.0.0', UDP_PORT)); sock.settimeout(0.1)
+print('Listening on', UDP_PORT)
+
+last_command_time = time.time()
+try:
+    while True:
+        try:
+            data, addr = sock.recvfrom(128)
+            last_command_time = time.time()
+            msg = data.decode().strip()
+            if not msg: continue
+            cmd = msg[0].upper(); speed_pct = None
+            if ',' in msg:
+                try: speed_pct = int(msg.split(',')[1])
+                except: pass
+            if cmd == 'F': forward_pct(speed_pct if speed_pct is not None else 70)
+            elif cmd == 'B': backward_pct(speed_pct if speed_pct is not None else 60)
+            elif cmd == 'S': stop()
+            elif cmd == 'T': sock.sendto(b'OK\n', addr)
+            try: sock.sendto(b'ACK\n', addr)
+            except: pass
+        except OSError:
+            pass
+        if time.time() - last_command_time > WATCHDOG_TIMEOUT:
+            stop()
+        time.sleep(0.01)
+except KeyboardInterrupt:
+    pass
+finally:
+    stop(); sock.close()
